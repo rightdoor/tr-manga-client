@@ -1,0 +1,28 @@
+[package]
+name = "tr-manga-client"
+version = "0.1.0"
+edition = "2021"
+description = "tr-manga-client - manga image automatic translation client (native gpui)"
+license = "MIT"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+unicode-segmentation = "1"
+rust-embed = { version = "8.7", features = ["include-exclude"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
