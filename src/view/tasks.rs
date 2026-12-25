@@ -29,7 +29,6 @@ impl TaskStatus {
 
 #[derive(Clone)]
 pub(super) enum TaskKind {
-    Translate { path: PathBuf, mode: OcrMode, force_all: bool },
     Compose { path: PathBuf, mode: OcrMode },
     DirectTranslate { path: PathBuf, mode: OcrMode },
     Batch { entries: Vec<ImageEntry> },
@@ -103,19 +102,6 @@ impl TaskSnap {
 }
 
 pub(super) enum TaskRun {
-    Translate {
-        path: PathBuf,
-        act: String,
-        force_all: bool,
-        mode: OcrMode,
-        regions: Vec<Region>,
-        existing_fid: Option<String>,
-        blocks: Vec<PipelineBlock>,
-        units: Vec<PipelineUnit>,
-        mask: Option<String>,
-        settings: PipelineSettings,
-        snap: TaskSnap,
-    },
     Compose {
         path: PathBuf,
         translated_path: PathBuf,
@@ -168,7 +154,6 @@ pub(super) enum TaskRun {
 }
 
 pub(super) enum TaskDone {
-    Translate { path: PathBuf, act: String, result: Result<TranslateOnlyOutcome, String>, snap: TaskSnap },
     Compose { path: PathBuf, result: Result<ComposeOutcome, String>, snap: TaskSnap },
     Batch { items: Vec<BatchItemDone>, cancelled: bool, total: usize },
     RetryOcr { snap: TaskSnap, id: String, result: Result<ReOcrOutcome, String> },
@@ -322,32 +307,6 @@ impl TrMangaView {
     pub(super) fn build_task_run(&self, kind: &TaskKind, cx: &App) -> Result<TaskRun, String> {
         let settings = self.pipeline_settings(cx);
         match kind {
-            TaskKind::Translate { path, mode, force_all, .. } => {
-                let job = self.jobs.get(path).ok_or_else(|| "图片状态不存在".to_string())?;
-                let snap = TaskSnap::of(job, path, *mode);
-                let regions = job.regions.clone();
-                if *mode == OcrMode::Selection && regions.is_empty() {
-                    return Err("选区模式：请先在画布拖拽画框".into());
-                }
-                let blocks = if Self::blocks_match_regions(*mode, &regions, &job.blocks) {
-                    job.blocks.clone()
-                } else {
-                    Vec::new()
-                };
-                Ok(TaskRun::Translate {
-                    path: path.clone(),
-                    act: if *force_all { "全部重翻".into() } else { "翻译".into() },
-                    force_all: *force_all,
-                    mode: *mode,
-                    regions,
-                    existing_fid: job.file_id.clone(),
-                    blocks,
-                    units: job.units.clone(),
-                    mask: job.mask_url.clone(),
-                    settings,
-                    snap,
-                })
-            }
             TaskKind::Compose { path, mode, .. } => {
                 let entry =
                     self.images.iter().find(|e| &e.path == path).ok_or_else(|| "图片不在当前目录".to_string())?;
@@ -537,34 +496,6 @@ impl TrMangaView {
                 let done = {
                     let ctx = TaskCtx { task_id, cancel: cancel_bg, tx, prefix: String::new() };
                     match run {
-                        TaskRun::Translate {
-                            path,
-                            act,
-                            force_all,
-                            mode,
-                            regions,
-                            existing_fid,
-                            blocks,
-                            units,
-                            mask,
-                            settings,
-                            snap,
-                        } => {
-                            let result = blocking_translate_only(
-                                &api,
-                                &path,
-                                existing_fid,
-                                mode,
-                                &regions,
-                                &blocks,
-                                &units,
-                                mask,
-                                force_all,
-                                &settings,
-                                &ctx,
-                            );
-                            TaskDone::Translate { path, act, result, snap }
-                        }
                         TaskRun::Compose {
                             path,
                             translated_path,
@@ -968,93 +899,6 @@ impl TrMangaView {
             return;
         }
         match done {
-            TaskDone::Translate { path, act, snap, result } => match result {
-                Ok(out) => {
-                    let TranslateOnlyOutcome { file_id, blocks, units, mask_url, translated } = out;
-                    let blocks2 = blocks.clone();
-                    let units2 = units.clone();
-                    let is_current = self.cur_entry().map(|e| e.path == path).unwrap_or(false);
-                    let apply = self.jobs.get(&snap.path).map(|job| classify_apply(job, &snap));
-                    match apply {
-                        None => {
-                            self.set_task_done_status(
-                                task_id,
-                                TaskStatus::Done,
-                                "完成（结果已丢弃）",
-                                Some("该图片已不在工作区，旧结果未应用".into()),
-                            );
-                            self.status_text = "任务完成，但图片已不在工作区，结果已丢弃".to_string();
-                        }
-                        Some(ApplyMode::Full) => {
-                            {
-                                let job = self.job_mut_for(&path);
-                                job.file_id = Some(file_id);
-                                job.blocks = blocks2.clone();
-                                job.units = units2.clone();
-                                job.mask_url = mask_url;
-                                job.label = "已翻译".into();
-                            }
-                            if is_current {
-                                if self.selected_block.is_none() {
-                                    self.selected_block = blocks2.first().map(|b| b.id.clone());
-                                    self.ocr_edit_pending =
-                                        Some(blocks2.first().map(|b| b.text.clone()).unwrap_or_default());
-                                }
-                                if self.selected_unit.is_none() {
-                                    self.selected_unit = units2.first().map(|u| u.id.clone());
-                                    self.tgt_edit_pending =
-                                        Some(units2.first().map(|u| u.tgt.clone()).unwrap_or_default());
-                                }
-                            }
-                            let stage = if cancel_flag { "完成（取消迟到）" } else { "完成" };
-                            self.set_task_done_status(task_id, TaskStatus::Done, stage, None);
-                            let n = units2.len();
-                            self.status_text = if translated > 0 {
-                                format!("{act} 完成：{n} 条（新译 {translated} 条）；可在右侧详情栏修订译文后点击「合成当前修订」")
-                            } else {
-                                format!("{act} 完成：{n} 条（无新增译文，沿用已有）")
-                            };
-                            if cancel_flag {
-                                self.status_text.push_str("；取消请求到达时任务已完成，结果已保留");
-                            }
-                            self.touch_job(&snap.path);
-                        }
-                        Some(ApplyMode::Merge) => {
-                            let changed = merge_translate_result(
-                                self.jobs.get_mut(&snap.path).unwrap(),
-                                &snap,
-                                &blocks,
-                                &units,
-                                &mask_url,
-                                &file_id,
-                            );
-                            let _ = changed;
-                            self.status_text = format!("{act} 完成，但任务期间有本地修订：已按条目合并，保留你的修改");
-                            self.set_task_done_status(task_id, TaskStatus::Done, "完成（已合并）", None);
-                            self.touch_job(&snap.path);
-                        }
-                        Some(ApplyMode::Discard) => {
-                            self.set_task_done_status(
-                                task_id,
-                                TaskStatus::Done,
-                                "完成（结果已丢弃）",
-                                Some("任务期间该图片已切换模式或增删选区，旧结果未应用".into()),
-                            );
-                            self.status_text = "任务完成，但图片结构已变化，结果已丢弃；请重新执行".to_string();
-                        }
-                    }
-                }
-                Err(e) => {
-                    let cancelled = e == TASK_CANCELLED;
-                    if cancelled {
-                        self.set_task_done_status(task_id, TaskStatus::Cancelled, "已取消", None);
-                        self.status_text = format!("{act} 已取消");
-                    } else {
-                        self.set_task_done_status(task_id, TaskStatus::Failed, "失败", Some(e.clone()));
-                        self.status_text = format!("{act} 失败：{e}");
-                    }
-                }
-            },
             TaskDone::Compose { path, snap, result } => match result {
                 Ok(out) => {
                     let failed_list: Vec<String> = out.failed.iter().map(|(id, err)| format!("{id}({err})")).collect();
@@ -1338,26 +1182,6 @@ impl TrMangaView {
         }
         self.status_text = "已请求停止队列".to_string();
         cx.notify();
-    }
-    pub(super) fn run_translate(&mut self, window: &mut Window, cx: &mut Context<Self>, force_all: bool) {
-        if self.busy.is_some() {
-            return;
-        }
-        let Some(entry) = self.cur_entry() else {
-            self.status_text = "请先打开文件夹并选择图片".to_string();
-            cx.notify();
-            return;
-        };
-        let mode = self.cur_job().map(|j| j.mode).unwrap_or(OcrMode::Page);
-        let regions = self.cur_job().map(|j| j.regions.clone()).unwrap_or_default();
-        if mode == OcrMode::Selection && regions.is_empty() {
-            self.status_text = "选区模式：请先在画布拖拽画框".to_string();
-            cx.notify();
-            return;
-        }
-        let title = if force_all { "全部重翻" } else { "翻译" };
-        let detail = entry.rel.display().to_string();
-        self.enqueue_task(TaskKind::Translate { path: entry.path, mode, force_all }, title, detail, window, cx);
     }
     pub(super) fn run_direct_translate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {

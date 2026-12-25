@@ -8,10 +8,9 @@ use gpui::*;
 use gpui_platform::application;
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
-use std::path::PathBuf;
 use tr_manga_client::state::load_settings;
 use ui::Theme;
-use view::{DevOptions, TrMangaView};
+use view::TrMangaView;
 
 #[derive(RustEmbed)]
 #[folder = "./assets"]
@@ -33,51 +32,7 @@ impl AssetSource for AppAssets {
     }
 }
 
-fn parse_dev_options() -> DevOptions {
-    let mut initial_folder: Option<PathBuf> = None;
-    let mut auto_translate_model: Option<String> = None;
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--open" | "--folder" => {
-                if i + 1 < args.len() {
-                    initial_folder = Some(PathBuf::from(&args[i + 1]));
-                    i += 1;
-                }
-            }
-            "--auto-translate" => {
-                if i + 1 < args.len() {
-                    auto_translate_model = Some(args[i + 1].clone());
-                    i += 1;
-                }
-            }
-            other if other.starts_with("--open=") => {
-                initial_folder = Some(PathBuf::from(&other["--open=".len()..]));
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if initial_folder.is_none() {
-        if let Ok(p) = std::env::var("TRMANGA_OPEN_FOLDER") {
-            if !p.trim().is_empty() {
-                initial_folder = Some(PathBuf::from(p));
-            }
-        }
-    }
-    if auto_translate_model.is_none() {
-        if let Ok(m) = std::env::var("TRMANGA_AUTO_TRANSLATE") {
-            if !m.trim().is_empty() {
-                auto_translate_model = Some(m);
-            }
-        }
-    }
-    DevOptions { initial_folder, auto_translate_model }
-}
-
 fn main() {
-    let dev = parse_dev_options();
     application().with_assets(AppAssets).run(move |cx| {
         eprintln!("TrManga UI font: .SystemUIFont (system default)");
         cx.set_global(Theme::new());
@@ -126,7 +81,7 @@ fn main() {
             window_min_size: Some(size(px(960.), px(640.))),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| cx.new(|cx| TrMangaView::new(window, cx, dev))).detach_and_log_err(cx);
+        cx.open_window(options, |window, cx| cx.new(|cx| TrMangaView::new(window, cx))).detach_and_log_err(cx);
         cx.activate(true);
     });
 }

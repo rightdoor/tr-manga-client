@@ -35,11 +35,9 @@ cargo build --release
 
 ```bash
 cargo run --release
-cargo run --release -- --open <图片目录>
-cargo run --release -- --auto-translate <翻译模型>
 ```
 
-也可以用环境变量 `TRMANGA_OPEN_FOLDER`、`TRMANGA_AUTO_TRANSLATE` 代替参数。
+启动后在窗口左上角点击「打开文件夹」选择图片目录，服务端地址等在设置中配置。
 
 ## 服务端要求
 

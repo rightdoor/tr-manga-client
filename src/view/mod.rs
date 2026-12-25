@@ -64,11 +64,6 @@ enum ConfirmKind {
     CloseApp,
 }
 
-pub struct DevOptions {
-    pub initial_folder: Option<PathBuf>,
-    pub auto_translate_model: Option<String>,
-}
-
 fn mode_label(mode: OcrMode) -> &'static str {
     match mode {
         OcrMode::Page => "整页",
@@ -242,7 +237,7 @@ fn replace_preview(slot: &mut Option<PathBuf>, new: Option<PathBuf>) {
 const TASK_CANCELLED: &str = "已取消";
 
 impl TrMangaView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, dev: DevOptions) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (settings, settings_warn) = load_settings();
         let api = ApiClient::new(&settings.server_url);
         let focus_handle = cx.focus_handle();
@@ -446,30 +441,7 @@ impl TrMangaView {
         });
         view.spawned_tasks.push(focus_task);
 
-        if let Some(folder) = &dev.initial_folder {
-            view.set_root_folder(folder.clone());
-            view.spawn_thumbnail_pump(window, cx);
-            view.ensure_size_requested(window, cx);
-        }
         view.refresh_server(window, cx);
-        if dev.auto_translate_model.is_some() {
-            let task = cx.spawn_in(window, async move |view, cx| {
-                cx.background_executor().timer(Duration::from_millis(1200)).await;
-                let _ = view.update_in(cx, |this, window, cx| {
-                    if let Some(entry) = this.cur_entry() {
-                        if entry.has_translation {
-                            this.view_mode = ViewMode::Translated;
-                            this.status_text = format!("已显示成图：{}", entry.translated_path.display());
-                        } else {
-                            this.run_translate(window, cx, false);
-                            return;
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-            view.spawned_tasks.push(task);
-        }
         view.spawn_work_saver(window, cx);
         cx.background_executor().spawn(async move { cleanup_old_previews(Duration::from_secs(24 * 3600)) }).detach();
         let weak = cx.weak_entity();
@@ -654,12 +626,6 @@ impl TrMangaView {
         if let Some(e) = self.cur_entry() {
             self.request_image_size(&e.path, window, cx);
         }
-    }
-
-    fn set_root_folder(&mut self, folder: PathBuf) {
-        let images = scan_folder_recursive(&folder, self.settings.recursive_scan);
-        let work = load_work_file(&folder);
-        self.set_root_folder_with_images(folder, images, work);
     }
 
     fn set_root_folder_with_images(&mut self, folder: PathBuf, images: Vec<ImageEntry>, work: Option<WorkFile>) {

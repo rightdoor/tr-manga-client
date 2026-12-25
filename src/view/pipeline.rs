@@ -332,14 +332,6 @@ pub(super) fn render_with_recovery(
     }
 }
 
-pub(super) struct TranslateOnlyOutcome {
-    pub(super) file_id: String,
-    pub(super) blocks: Vec<PipelineBlock>,
-    pub(super) units: Vec<PipelineUnit>,
-    pub(super) mask_url: Option<String>,
-    pub(super) translated: usize,
-}
-
 pub(super) struct ComposeOutcome {
     pub(super) file_id: String,
     pub(super) blocks: Vec<PipelineBlock>,
@@ -360,39 +352,6 @@ pub(super) fn translations_from_units(blocks: &[PipelineBlock], units: &[Pipelin
             None => (b.id.clone(), b.bbox.clone(), String::new()),
         })
         .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn blocking_translate_only(
-    api: &ApiClient,
-    path: &Path,
-    existing_file_id: Option<String>,
-    mode: OcrMode,
-    regions: &[Region],
-    existing_blocks: &[PipelineBlock],
-    existing_units: &[PipelineUnit],
-    existing_mask: Option<String>,
-    force_all: bool,
-    settings: &PipelineSettings,
-    ctx: &TaskCtx,
-) -> Result<TranslateOnlyOutcome, String> {
-    ctx.check()?;
-    let (file_id, blocks, mask_url) = if existing_blocks.is_empty() {
-        let ocr = blocking_ocr(api, path, existing_file_id, mode, regions, settings, ctx)?;
-        (ocr.file_id, ocr.blocks, ocr.mask_url)
-    } else {
-        ctx.progress("准备图片", 0, 1);
-        let fid = ensure_file_id(api, path, existing_file_id)?;
-        ctx.check()?;
-        (fid, existing_blocks.to_vec(), existing_mask)
-    };
-    let has_text = blocks.iter().any(|b| !b.text.trim().is_empty() && b.status != "failed");
-    if !has_text {
-        return Err("OCR 结果为空，没有可翻译的文本".into());
-    }
-    let (units, translated) = translate_units_reuse(api, &blocks, existing_units, force_all, settings, ctx)?;
-    ctx.check()?;
-    Ok(TranslateOnlyOutcome { file_id, blocks, units, mask_url, translated })
 }
 
 #[allow(clippy::too_many_arguments)]
